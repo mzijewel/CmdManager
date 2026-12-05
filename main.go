@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +34,7 @@ var (
 	colorStatusBg = tcell.ColorPurple
 	colorStatusFg = tcell.ColorBlack
 	colorWhite    = tcell.ColorWhite
-	colorContent  = tcell.ColorBlack
+	colorContent  = tcell.ColorReset // terminal default foreground (works in light & dark)
 )
 
 var (
@@ -197,9 +200,9 @@ func updateList(clearSel bool) {
 		if filterText == "" || strings.Contains(item.Cmd, filterText) || strings.Contains(item.Desc, filterText) {
 			var display string
 			if selectedItemKeys[itemKey(item)] {
-				display = fmt.Sprintf("[green][✓] [black]%s", item.Cmd)
+				display = fmt.Sprintf("[green][✓] [-]%s", item.Cmd)
 			} else {
-				display = fmt.Sprintf("[gray][%d] [black]%s", filteredIdx+1, item.Cmd)
+				display = fmt.Sprintf("[gray][%d] [-]%s", filteredIdx+1, item.Cmd)
 			}
 			commandList.AddItem(display, "", 0, nil)
 			filteredItems = append(filteredItems, item)
@@ -256,7 +259,7 @@ func updateDetails() {
 
 	if selectedIndex >= 0 && selectedIndex < len(filteredItems) {
 		item := filteredItems[selectedIndex]
-		detailsText.SetText(fmt.Sprintf("[%s]%s", colorContent.String(), item.Desc))
+		detailsText.SetText(item.Desc)
 	} else {
 		detailsText.SetText("")
 	}
@@ -377,12 +380,12 @@ func createEntryForm(config EntryFormConfig) *tview.Flex {
 		SetTitleColor(colorTitle).
 		SetTitleAlign(tview.AlignLeft)
 
-	cmdInput.SetText(config.InitialCmd).SetFieldTextColor(tcell.ColorBlack)
+	cmdInput.SetText(config.InitialCmd).SetFieldTextColor(colorContent)
 
 	// Description text view for multiline input
 	descText := tview.NewTextArea()
 	descText.SetText(config.InitialDesc, true)
-	descText.SetTextStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack))
+	descText.SetTextStyle(tcell.StyleDefault.Foreground(colorContent))
 
 	descText.SetBorder(true).
 		SetTitle(fmt.Sprintf(" Description ----- [%s]<Ctrl+S> Save, <Esc> Cancel ", colorHelp.String())).
@@ -465,7 +468,7 @@ func createChangePathOverlay() *tview.Flex {
 	// Path input field with border and title
 	pathInput := tview.NewInputField().
 		SetFieldBackgroundColor(tcell.ColorReset).
-		SetText(jsonFilePath).SetFieldTextColor(tcell.ColorBlack)
+		SetText(jsonFilePath).SetFieldTextColor(colorContent)
 
 	pathInput.SetBorder(true).
 		SetTitle(fmt.Sprintf(" New Path ----- [%s]<Enter> save) ", colorHelp.String())).
@@ -535,16 +538,16 @@ func createHelpModal() *tview.Flex {
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignLeft).
 		SetText(
-			"[black]c     Copy command to clipboard\n" +
-				"[black]a     Add new command\n" +
-				"[black]e     Edit command\n" +
-				"[black]d     Delete command (with multi-select)\n" +
-				"[black]p     Change data path\n" +
-				"[black]/     Search/filter commands\n" +
-				"[black]?     Show this help\n" +
-				"[black]Space Toggle selection for multi-delete\n" +
-				"[black]u     Clear selection\n" +
-				"[black]q     Quit",
+			"[-]c     Copy command to clipboard\n" +
+				"[-]a     Add new command\n" +
+				"[-]e     Edit command\n" +
+				"[-]d     Delete command (with multi-select)\n" +
+				"[-]p     Change data path\n" +
+				"[-]/     Search/filter commands\n" +
+				"[-]?     Show this help\n" +
+				"[-]Space Toggle selection for multi-delete\n" +
+				"[-]u     Clear selection\n" +
+				"[-]q     Quit",
 		)
 
 	text.SetBorder(true).
@@ -735,7 +738,7 @@ func createSearchInput() *tview.Flex {
 		SetTitleColor(colorTitle).
 		SetTitleAlign(tview.AlignLeft)
 
-	input.SetFieldTextColor(tcell.ColorBlack)
+	input.SetFieldTextColor(colorContent)
 
 	input.SetChangedFunc(func(text string) {
 		filterText = text
@@ -1050,6 +1053,8 @@ func main() {
 	app = tview.NewApplication()
 	tview.Styles.BorderColor = colorBorder
 	tview.Styles.PrimitiveBackgroundColor = tcell.ColorReset
+	colorContent = detectContentColor()
+	tview.Styles.PrimaryTextColor = colorContent
 
 	// Create main layout
 	mainFlex = createMainFlex()
@@ -1073,4 +1078,39 @@ func main() {
 		fmt.Printf("Error running application: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// detectContentColor picks the text color for the current theme:
+// white in dark mode, black in light mode, terminal default if unknown.
+func detectContentColor() tcell.Color {
+	switch isDarkMode() {
+	case 1:
+		return tcell.ColorWhite
+	case 0:
+		return tcell.ColorBlack
+	}
+	return tcell.ColorReset
+}
+
+// isDarkMode returns 1 for dark, 0 for light, -1 if it can't tell.
+func isDarkMode() int {
+	// Many terminals export COLORFGBG as "fg;bg" (e.g. "15;0").
+	if v := os.Getenv("COLORFGBG"); v != "" {
+		parts := strings.Split(v, ";")
+		if bg, err := strconv.Atoi(parts[len(parts)-1]); err == nil {
+			if bg <= 6 || bg == 8 {
+				return 1
+			}
+			return 0
+		}
+	}
+	// Fall back to the macOS system appearance.
+	if runtime.GOOS == "darwin" {
+		out, err := exec.Command("defaults", "read", "-g", "AppleInterfaceStyle").Output()
+		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
+			return 1
+		}
+		return 0 // key is absent in light mode
+	}
+	return -1
 }
